@@ -1,0 +1,17 @@
+# Local stack: API + mock backend + Jaeger for traces.
+services:
+  backend:
+    build: .
+    command: uvicorn nanodesk.backend_mock.app:app --host 0.0.0.0 --port 8081
+    ports: ["8081:8081"]
+  api:
+    build: .
+    env_file: .env
+    environment:
+      NANODESK_BACKEND_URL: http://backend:8081
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    ports: ["8080:8080"]
+    depends_on: [backend, jaeger]
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    ports: ["16686:16686", "4318:4318"]

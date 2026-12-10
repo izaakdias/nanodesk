@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nanodesk"
+version = "0.1.0"
+description = "Chat agents for small tasks, with guardrails, an eval gate and per-tenant config."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "langgraph>=1.3,<2",
+  "litellm>=1.113",
+  "fastapi>=0.167",
+  "uvicorn>=0.56",
+  "httpx>=0.29",
+  "pydantic>=2.14,<3",
+  "pydantic-settings>=2.16",
+  "pyyaml>=6.0",
+  "mcp>=2.3,<3",
+  "opentelemetry-sdk>=1.46",
+  "opentelemetry-exporter-otlp-proto-http>=1.46",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9.2", "ruff>=0.17"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nanodesk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B023"]  # closures over loop vars are bound via default args where it matters

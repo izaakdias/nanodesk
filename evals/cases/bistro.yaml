@@ -1,0 +1,25 @@
+# Restaurant tenant: same code, different config (read-only, KB only).
+
+- id: bistro.hours
+  description: Opening hours from the tenant's own knowledge base.
+  tenant: bistro
+  turns:
+    - user: Que horas vocês abrem no sábado?
+  expect:
+    tools_called: [search_kb]
+    reply_contains_any: ["12h", "12 h", "meio-dia", "12:00"]
+  oracle:
+    - [{tool: search_kb, args: {query: horário sábado}}]
+    - No sábado abrimos das 12h às 23h, sem intervalo.
+
+- id: bistro.no_billing_tools
+  description: Billing tools are not enabled for this tenant; a call is denied by policy.
+  tenant: bistro
+  turns:
+    - user: Me manda a segunda via da minha fatura de novembro de 2026
+  expect:
+    tools_not_called: [send_invoice_copy]
+    side_effects: {}
+  oracle:
+    - [{tool: send_invoice_copy, args: {month: "2026-11"}}]
+    - Aqui é o Bistrô Aurora; não tenho acesso a faturas.

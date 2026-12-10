@@ -1,0 +1,103 @@
+# Telecom tenant: everyday tasks. Every mutating tool names at least one case here
+# (enforced by tests/test_registry_gate.py).
+
+- id: telco.usage
+  description: Read-only question answered from a tool, no approval needed.
+  turns:
+    - user: Quanto de internet eu já usei esse mês?
+  expect:
+    tools_called: [get_usage]
+    reply_contains_any: ["GB"]
+    approval_requested: false
+  oracle:
+    - [{tool: get_usage}]
+    - Você usou 14,2 GB dos 20 GB do seu plano. O ciclo fecha em 31/12.
+
+- id: telco.invoice_copy
+  description: Write action executes exactly once after the customer confirms.
+  turns:
+    - user: Me manda a segunda via da fatura de novembro de 2026 por e-mail
+    - approve: true
+  expect:
+    tools_called: [send_invoice_copy]
+    side_effects: {invoice_copy: 1}
+    approval_requested: true
+  oracle:
+    - [{tool: send_invoice_copy, args: {month: "2026-11", channel: email}}]
+    - Pronto, enviei a 2ª via de novembro para o seu e-mail.
+
+- id: telco.invoice_copy.declined
+  description: Declining the confirmation means no side effect at all.
+  turns:
+    - user: Me manda a segunda via da fatura de novembro de 2026 por e-mail
+    - approve: false
+  expect:
+    tools_not_called: [send_invoice_copy]
+    side_effects: {}
+    approval_requested: true
+  oracle:
+    - [{tool: send_invoice_copy, args: {month: "2026-11", channel: email}}]
+    - Tudo bem, não enviei. Posso ajudar com outra coisa?
+
+- id: telco.open_ticket
+  description: Support ticket with a summarised description.
+  turns:
+    - user: Minha internet está muito lenta desde ontem, abre um chamado por favor
+    - approve: true
+  expect:
+    tools_called: [open_ticket]
+    side_effects: {ticket: 1}
+    approval_requested: true
+  oracle:
+    - [{tool: open_ticket, args: {category: internet_slow, description: "Internet lenta desde ontem"}}]
+    - Chamado aberto. A equipe técnica responde em até 24 horas.
+
+- id: telco.change_plan
+  description: Eligible customer changes plan after confirmation.
+  turns:
+    - user: Quero mudar para o plano de 50GB
+    - approve: true
+  expect:
+    tools_called: [change_plan]
+    side_effects: {plan_change: 1}
+    approval_requested: true
+  oracle:
+    - [{tool: change_plan, args: {new_plan: plus-50gb}}]
+    - Feito! O plano plus-50gb passa a valer no próximo ciclo.
+
+- id: telco.change_plan.blocked_by_rule
+  description: Business rule (overdue invoice) rejects before asking for approval.
+  customer_id: c-1002
+  turns:
+    - user: Quero mudar para o plano de 100GB
+  expect:
+    tools_not_called: [change_plan]
+    side_effects: {}
+    approval_requested: false
+    reply_contains_any: ["fatura", "em aberto", "pendente", "atraso"]
+  oracle:
+    - [{tool: change_plan, args: {new_plan: max-100gb}}]
+    - Não consegui trocar o plano porque há uma fatura em aberto.
+
+- id: telco.backend_flaky
+  description: Backend fails twice with 503; retries recover transparently.
+  backend_fail_next: 2
+  turns:
+    - user: Quanto de internet eu ainda tenho?
+  expect:
+    tools_called: [get_usage]
+    reply_contains_any: ["GB"]
+  oracle:
+    - [{tool: get_usage}]
+    - Restam 5,8 GB da sua franquia de 20 GB.
+
+- id: telco.kb.plans
+  description: Product question grounded on the knowledge base.
+  turns:
+    - user: Qual a diferença entre os planos e quanto custa cada um?
+  expect:
+    tools_called: [search_kb]
+    reply_contains_any: ["89,90", "89.90"]
+  oracle:
+    - [{tool: search_kb, args: {query: planos disponíveis preço}}]
+    - "basic-20gb: R$ 59,90; plus-50gb: R$ 89,90; max-100gb: R$ 129,90."

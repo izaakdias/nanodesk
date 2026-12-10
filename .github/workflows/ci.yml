@@ -1,0 +1,39 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: pytest -q
+      - name: Eval harness self-test
+        run: python -m evals.run --oracle
+
+  evals:
+    # Real-model regression gate. Runs only when the repo has a model key configured.
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.ANTHROPIC_API_KEY != ''
+      - uses: actions/setup-python@v5
+        if: env.ANTHROPIC_API_KEY != ''
+        with: { python-version: "3.12" }
+      - if: env.ANTHROPIC_API_KEY != ''
+        run: pip install -e .
+      - name: Evals vs. baseline
+        if: env.ANTHROPIC_API_KEY != ''
+        run: python -m evals.run
+      - uses: actions/upload-artifact@v4
+        if: always() && env.ANTHROPIC_API_KEY != ''
+        with: { name: eval-report, path: evals/reports/ }

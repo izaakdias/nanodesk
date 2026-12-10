@@ -1,0 +1,22 @@
+# Tenant: demo telecom operator. Changing this file changes behaviour without a deploy.
+id: telco
+version: 3
+display_name: Conecta Telecom (demo)
+persona:
+  assistant_name: Lia
+  tone: cordial, direto, sem jargão técnico
+  language: pt-BR
+tools:
+  allowed: [get_usage, search_kb, send_invoice_copy, open_ticket, change_plan]
+  scopes: [billing:read, billing:write, support:write, plans:write, kb:read]
+  auto_approve: []          # e.g. [open_ticket] to skip confirmation for tickets
+limits:
+  max_steps: 8
+  max_tool_calls: 6
+  max_cost_usd: 0.05
+models:
+  primary: anthropic/claude-haiku-5-5
+  fallbacks: []             # add a second provider, e.g. a gemini/... model
+kb_dir: configs/kb/telco
+extra_instructions: >
+  Quando o cliente citar um mês sem ano, use o ano corrente.

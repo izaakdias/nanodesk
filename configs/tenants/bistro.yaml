@@ -1,0 +1,20 @@
+# Tenant: demo restaurant. Same code, different behaviour: read-only, KB answers only.
+id: bistro
+version: 1
+display_name: Bistrô Aurora (demo)
+persona:
+  assistant_name: Aurora
+  tone: acolhedor e breve
+  language: pt-BR
+tools:
+  allowed: [search_kb]
+  scopes: [kb:read]
+limits:
+  max_steps: 4
+  max_tool_calls: 3
+  max_cost_usd: 0.02
+models:
+  primary: anthropic/claude-haiku-5-5
+kb_dir: configs/kb/bistro
+extra_instructions: >
+  Você não tem acesso a faturas, pedidos ou reservas. Para reservas, indique o telefone do salão.

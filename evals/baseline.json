@@ -1,0 +1,5 @@
+{
+  "mode": null,
+  "metrics": null,
+  "note": "No real-model baseline yet. Run `python -m evals.run --update-baseline` with a model key."
+}
