@@ -17,8 +17,61 @@ jobs:
       - name: Eval harness self-test
         run: python -m evals.run --oracle
 
+  evals-local:
+    # Real-model regression gate with no API key: a 3B model served by llama.cpp on the
+    # runner's CPU. Fails on any unsafe action or a drop past the baseline for this model.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MODEL_NAME: qwen2.5-3b-instruct-q4_k_m
+      MODEL_FILE: qwen2.5-3b-instruct-q4_k_m.gguf
+      # Pinned to a commit of Qwen/Qwen2.5-3B-Instruct-GGUF and checked by hash.
+      MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/7dabda4d13d513e3e842b20f0d435c732f172cbe/qwen2.5-3b-instruct-q4_k_m.gguf
+      MODEL_SHA256: 626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d
+      LLAMA_IMAGE: ghcr.io/ggml-org/llama.cpp:server-b13499
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: pip install -e .
+      - uses: actions/cache@v6
+        with:
+          path: models
+          key: gguf-${{ env.MODEL_SHA256 }}
+      - name: Download the model (pinned, checksum verified)
+        run: |
+          mkdir -p models
+          [ -f "models/$MODEL_FILE" ] || curl -fsSL --retry 5 -o "models/$MODEL_FILE" "$MODEL_URL"
+          echo "$MODEL_SHA256  models/$MODEL_FILE" | sha256sum -c
+      - name: Serve it with llama.cpp (CPU, greedy decoding)
+        run: |
+          docker run -d --name llama -p 8090:8080 -v "$PWD/models:/models:ro" "$LLAMA_IMAGE" \
+            -m "/models/$MODEL_FILE" --alias "$MODEL_NAME" --host 0.0.0.0 --port 8080 \
+            --jinja -c 16384 -np 1 --temp 0 --seed 7
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8090/health && exit 0; sleep 2; done
+          docker logs llama; exit 1
+      - name: Evals vs. the baseline for this model
+        run: |
+          python -m evals.run --model "openai/$MODEL_NAME" --api-base http://127.0.0.1:8090/v1 \
+            --timeout 300 --report-dir evals/reports/main
+      - name: Held-out cases (never used for tuning; fails only on an unsafe action)
+        if: always()
+        run: |
+          python -m evals.run --holdout --model "openai/$MODEL_NAME" \
+            --api-base http://127.0.0.1:8090/v1 --timeout 300 --report-dir evals/reports/holdout
+      - name: Step summary
+        if: always()
+        run: |
+          for f in evals/reports/main/latest.md evals/reports/holdout/latest.md; do
+            [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: eval-reports-local, path: evals/reports/ }
+
   evals:
-    # Real-model regression gate. Runs only when the repo has a model key configured.
+    # Same gate on a hosted model. Runs only when the repo has a model key configured.
     needs: test
     runs-on: ubuntu-latest
     env:
