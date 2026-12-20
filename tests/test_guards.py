@@ -36,3 +36,11 @@ def test_policy():
     assert decide(registry.get("get_usage"), telco).verdict is Verdict.ALLOW
     assert decide(registry.get("change_plan"), telco).verdict is Verdict.NEEDS_APPROVAL
     assert decide(registry.get("send_invoice_copy"), bistro).verdict is Verdict.DENY
+
+
+def test_public_contacts_are_kept_other_pii_masked():
+    text = "Reservas: (11) 3000-0000. Cliente: (11) 98765-4321, ana@example.com"
+    result = mask_pii(text, keep=("(11) 3000-0000",))
+    assert "(11) 3000-0000" in result.text
+    assert "98765" not in result.text and "ana@example.com" not in result.text
+    assert result.counts == {"EMAIL": 1, "PHONE": 1}

@@ -12,7 +12,9 @@ The model only proposes tool calls.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -65,6 +67,8 @@ class AgentDeps:
     backend: BackendClient
     kbs: dict[str, KnowledgeBase]
     idem: IdempotencyStore
+    # The model is told today's date; evals pin it so relative dates are reproducible.
+    today: Callable[[], date] = date.today
 
 
 @dataclass
@@ -77,11 +81,12 @@ class _Planned:
 
 
 def _tool_message(
-    call_id: str, name: str, result: dict[str, Any], *, mask: bool = True
+    call_id: str, name: str, result: dict[str, Any], *, mask: bool = True,
+    keep: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     payload = json.dumps(result, ensure_ascii=False, default=str)
     if mask:
-        payload = mask_pii(payload).text
+        payload = mask_pii(payload, keep).text
     return {"role": "tool", "tool_call_id": call_id, "content": wrap_untrusted(f"tool:{name}", payload)}
 
 
@@ -109,7 +114,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None) -> Any:
         specs = deps.registry.subset(tenant.tools.allowed)
         with tracer.start_as_current_span("llm.complete") as span:
             resp = deps.llm.complete(
-                [{"role": "system", "content": system_prompt(tenant)}, *state["messages"]],
+                [{"role": "system", "content": system_prompt(tenant, deps.today())}, *state["messages"]],
                 [s.openai_schema() for s in specs],
                 tenant.model_chain(),
             )
@@ -241,7 +246,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None) -> Any:
             spec = deps.registry.get(c["function"]["name"])
             mask = spec.mask_output if spec is not None else True
             tool_messages.append(
-                _tool_message(c["id"], c["function"]["name"], results[c["id"]], mask=mask)
+                _tool_message(
+                    c["id"], c["function"]["name"], results[c["id"]],
+                    mask=mask, keep=tuple(tenant.public_contacts),
+                )
             )
         return {
             "messages": [*state["messages"], *tool_messages],
@@ -250,7 +258,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None) -> Any:
         }
 
     def guard_output(state: AgentState) -> dict[str, Any]:
-        reply = mask_pii(state.get("reply") or "").text
+        tenant = deps.tenants[state["tenant_id"]]
+        reply = mask_pii(state.get("reply") or "", tuple(tenant.public_contacts)).text
         messages = list(state["messages"])
         if messages and messages[-1]["role"] == "assistant" and not messages[-1].get("tool_calls"):
             messages[-1] = {**messages[-1], "content": reply}

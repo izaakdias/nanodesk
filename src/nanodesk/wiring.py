@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ def build_runtime(
     extra_kb: Iterable[Path | str] = (),
     idem: IdempotencyStore | None = None,
     checkpointer: Any = None,
+    today: Callable[[], date] = date.today,
 ) -> AgentRuntime:
     tenants = load_tenants(_resolve(tenants_dir), registry)
     extras = [_resolve(p) for p in extra_kb]
@@ -46,5 +48,6 @@ def build_runtime(
         backend=backend,
         kbs=kbs,
         idem=idem or InMemoryIdempotencyStore(),
+        today=today,
     )
     return AgentRuntime(deps, checkpointer)

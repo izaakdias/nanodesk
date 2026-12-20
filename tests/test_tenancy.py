@@ -33,3 +33,13 @@ def test_auto_approve_must_be_allowed(tmp_path):
     _write(tmp_path, tools={"allowed": ["search_kb"], "scopes": ["kb:read"], "auto_approve": ["open_ticket"]})
     with pytest.raises(TenantConfigError, match="auto_approve"):
         load_tenants(tmp_path, registry)
+
+
+def test_system_prompt_tells_the_model_today():
+    from datetime import date
+
+    from nanodesk.core.tenancy import system_prompt
+
+    tenant = load_tenants(TENANTS_DIR, registry)["telco"]
+    prompt = system_prompt(tenant, date(2026, 12, 20))
+    assert "20/12/2026" in prompt and "domingo" in prompt

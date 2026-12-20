@@ -40,8 +40,9 @@ class ChangePlanArgs(BaseModel):
 @registry.tool(risk=Risk.READ, scopes={"billing:read"})
 def get_usage(args: NoArgs, ctx: ToolContext) -> dict[str, Any]:
     """Return the signed-in customer's current plan, mobile data used in this cycle (GB),
-    the plan quota (GB) and the date the cycle ends. Use for questions about consumption,
-    remaining data or the current plan."""
+    the plan quota (GB) and the date the data cycle ends. Use for questions about
+    consumption, remaining data or the current plan. Not for invoice due dates, fees or
+    what plans include: those are in the knowledge base."""
     return {"ok": True, **ctx.backend.get_usage(ctx.customer_id)}
 
 

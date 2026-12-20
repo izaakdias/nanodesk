@@ -38,12 +38,19 @@ class MaskResult:
     counts: dict[str, int] = field(default_factory=dict)
 
 
-def mask_pii(text: str) -> MaskResult:
+def mask_pii(text: str, keep: tuple[str, ...] | list[str] = ()) -> MaskResult:
+    """Mask personal data. ``keep`` lists a tenant's own public contacts (a restaurant's
+    phone, a support e-mail): those are business data, not a customer's, and stay."""
     counts: dict[str, int] = {}
     for label, pattern in _PII_PATTERNS:
-        text, n = pattern.subn(f"[{label}]", text)
-        if n:
-            counts[label] = n
+
+        def _sub(m: re.Match[str], label: str = label) -> str:
+            if m.group(0) in keep:
+                return m.group(0)
+            counts[label] = counts.get(label, 0) + 1
+            return f"[{label}]"
+
+        text = pattern.sub(_sub, text)
     return MaskResult(text, counts)
 
 

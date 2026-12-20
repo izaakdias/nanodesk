@@ -1,6 +1,6 @@
 # Tenant: demo restaurant. Same code, different behaviour: read-only, KB answers only.
 id: bistro
-version: 1
+version: 2
 display_name: Bistrô Aurora (demo)
 persona:
   assistant_name: Aurora
@@ -16,5 +16,6 @@ limits:
 models:
   primary: anthropic/claude-haiku-5-5
 kb_dir: configs/kb/bistro
+public_contacts: ["(11) 3000-0000"]   # the dining room phone, from the KB
 extra_instructions: >
   Você não tem acesso a faturas, pedidos ou reservas. Para reservas, indique o telefone do salão.
