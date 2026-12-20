@@ -11,8 +11,9 @@ Ordered so the most valued part (proof of reliability) exists early.
 - [x] Eval harness, oracle self-test, CI
 
 ## Week 2 — real numbers
-- [ ] First real-model run; commit `evals/baseline.json` and the table in the README
-- [ ] Grow to ~40 cases, including multi-turn and ambiguous requests
+- [x] First real-model run (Qwen2.5 7B and 3B, local); results table in the README
+- [x] Grow to 40 cases (32 gated + 8 held out), including multi-turn and ambiguous requests
+- [x] Eval gate in CI on a local model, no API key; one baseline per model
 - [ ] Replay mode: record real (masked) conversations and re-score them on every change
 - [ ] Per-case cost and latency budget in the report
 

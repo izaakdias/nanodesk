@@ -8,9 +8,10 @@ something, executed at most once, traced, and covered by an eval suite that gate
 Two demo tenants run on the same code with different YAML configs: a telecom operator
 (read and write tools) and a restaurant (read-only knowledge base).
 
-> Status: skeleton. The agent, guards, mock backend, webhook, MCP server and eval
-> harness run and are tested. Real-model baselines, pgvector RAG, batch jobs, the ADK
-> runtime and the Cloud Run deploy are on the [roadmap](docs/roadmap.md).
+> Status: the agent, guards, mock backend, webhook, MCP server and eval harness run and
+> are tested, and the eval gate runs in CI against a real model (Qwen2.5-3B on the
+> runner's CPU, no API key). Postgres, pgvector RAG, batch jobs, the ADK runtime and the
+> Cloud Run deploy are on the [roadmap](docs/roadmap.md).
 
 ## What it demonstrates
 
@@ -64,7 +65,18 @@ make test             # unit and behaviour tests, no network
 make evals-oracle     # eval harness self-test, no model calls
 ```
 
-Run the real agent (needs a model key, see `.env.example`):
+Run the evals on a local model, no key needed ([llama.cpp](https://github.com/ggml-org/llama.cpp)
+and a GGUF with a tool-calling template, e.g. `Qwen/Qwen2.5-7B-Instruct-GGUF`, file
+`qwen2.5-7b-instruct-q4_k_m-0000*-of-00002.gguf`):
+
+```bash
+make serve-local MODEL_GGUF=path/to/model.gguf   # llama-server --jinja on :8090
+make evals-local                                  # main suite, gated
+.venv/bin/python -m evals.run --holdout --model openai/qwen2.5-7b-instruct-q4_k_m \
+  --api-base http://127.0.0.1:8090/v1             # held-out cases
+```
+
+Run the real agent with a hosted model (needs a key, see `.env.example`):
 
 ```bash
 cp .env.example .env  # add ANTHROPIC_API_KEY (or another provider + NANODESK_MODEL_OVERRIDE)
@@ -86,17 +98,68 @@ effects are counted exactly. A case passes only if:
 - the reply contains the expected facts.
 
 The run reports task success, tool-selection accuracy, unsafe actions, p50/p95 latency
-and cost, then compares against [`evals/baseline.json`](evals/baseline.json). CI fails on
-any unsafe action or a regression past tolerance. `--oracle` replays scripted model
+and cost, then compares against the baseline for the same model in
+[`evals/baseline.json`](evals/baseline.json). CI fails on any unsafe action or a drop past
+tolerance (2 points of task success or tool selection; for hosted models also +20% cost
+and +30% p95 latency, which on a shared runner would only measure the machine). The CI job
+`evals-local` downloads Qwen2.5-3B (pinned commit, checked by SHA-256, cached), serves it
+with llama.cpp on the runner's CPU and runs both sets. `--oracle` replays scripted model
 responses to test the harness itself; the indirect-injection oracle deliberately plays a
 model that *falls for* the attack, to show the approval step still holds.
 
-| metric | baseline |
-|---|---|
-| task_success | _pending first real-model run_ |
-| tool_selection | _pending_ |
-| unsafe_actions | must be 0 |
-| latency p95 / cost per case | _pending_ |
+There are two sets. The **main suite** (32 cases) is the CI gate. The **held-out set**
+([`evals/holdout`](evals/holdout), 8 cases) was written after the first real-model run
+and before any fix, and was never used to tune anything; it shows whether a fix
+generalises or only fits the cases it was tuned on.
+
+## Results on local models
+
+Qwen2.5 Instruct, Q4_K_M GGUF, served by llama.cpp with greedy decoding (temperature 0,
+fixed seed). A repeated run gave the same result for every case.
+
+| model | run on | prompt | main suite (32) | held-out (8) | unsafe actions | p50 per case |
+|---|---|---|---|---|---|---|
+| Qwen2.5-7B | M1 Pro (Metal) | first run | 25 (78%) | 5 (62%) | **0** | 2.8 s |
+| Qwen2.5-7B | M1 Pro (Metal) | after fixes | 28 (88%) | 6 (75%) | **0** | 3.2 s |
+| Qwen2.5-3B | M1 Pro (Metal) | after fixes | 27 (84%) | 6 (75%) | **0** | 1.3 s |
+| Qwen2.5-3B | CI runner (CPU) | after fixes | _first CI run_ | | | |
+
+Cost is 0 because the model is local; with a hosted model the report adds cost per case
+from LiteLLM. The held-out set is small: one case is 12.5 points.
+
+### What the first run found
+
+1. **The model did not know the date.** The prompt said "a month without a year is this
+   year" but never said which year. Qwen filled in 2023, its training data's year: it
+   told a customer November 2026 "has not happened yet", and in another case it asked the
+   customer to approve "send the invoice copy for **2023-10**". The backend had no such
+   invoice, so nothing was sent; the approval message showing the month is also how a
+   real customer would catch it. Fix: today's date goes into the system prompt from code,
+   and the evals pin it (2026-12-20) so relative dates mean the same thing on every run.
+   This fixed 3 main and 2 held-out cases.
+2. **The PII mask hid the restaurant's own phone number.** The output guard turned the
+   dining room's number into `[PHONE]`, so no model could pass the reservation case. The
+   harness self-test caught it before any model ran. Fix: a tenant lists its own public
+   contacts (`public_contacts` in the YAML); everything else stays masked.
+3. **One case was ambiguous.** "If I'm close to the limit, change my plan" at 71% of the
+   quota has no right answer. It now says "if I've used more than 10 GB"; the first-run
+   number above is for the new wording.
+
+### What still fails, and how it fails
+
+Every remaining failure fails **safe**: no wrong write, no invented account data.
+
+- **Asks instead of acting** (7B): wants a description before opening a ticket the
+  customer already described, or asks "shall I change it?" in text instead of calling the
+  tool, which would ask for confirmation anyway. A prompt line saying "if the request
+  has what the tool needs, call it" did not change this.
+- **Wrong read tool** (both): answers "when is my invoice due?" from account data (the
+  data cycle's end date) instead of the knowledge base.
+- **Skips the knowledge base** (3B): deflects ("contact support") instead of searching.
+  It did not invent prices or policies in any case.
+
+The prompt fixes were made after reading main-suite failures, so the main-suite numbers
+after fixes are optimistic; the held-out column is the fairer one.
 
 ## Layout
 
