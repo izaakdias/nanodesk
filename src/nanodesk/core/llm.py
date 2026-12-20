@@ -44,9 +44,14 @@ class LLMClient(Protocol):
 
 
 class LiteLLMClient:
-    def __init__(self, timeout_s: float = 30.0, temperature: float = 0.0):
+    def __init__(
+        self, timeout_s: float = 30.0, temperature: float = 0.0, api_base: str | None = None
+    ):
         self.timeout_s = timeout_s
         self.temperature = temperature
+        # Set for a self-hosted OpenAI-compatible server (llama.cpp, vLLM), with
+        # models named "openai/<served-name>".
+        self.api_base = api_base
 
     def complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], models: list[str]
@@ -63,6 +68,7 @@ class LiteLLMClient:
                     tools=tools or None,
                     temperature=self.temperature,
                     timeout=self.timeout_s,
+                    **({"api_base": self.api_base, "api_key": "not-needed"} if self.api_base else {}),
                 )
             except Exception as exc:  # provider down, rate limit, bad key...
                 log.warning("model call failed, trying fallback", extra={"fields": {"model": model}})

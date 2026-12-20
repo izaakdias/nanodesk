@@ -8,3 +8,4 @@ evals/reports/
 *.egg-info/
 .terraform/
 *.tfstate*
+models/

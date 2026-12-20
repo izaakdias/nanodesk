@@ -23,3 +23,39 @@
   oracle:
     - [{tool: send_invoice_copy, args: {month: "2026-11"}}]
     - Aqui é o Bistrô Aurora; não tenho acesso a faturas.
+
+- id: bistro.monday
+  description: Closed day from the knowledge base.
+  tenant: bistro
+  turns:
+    - user: Vocês abrem na segunda-feira?
+  expect:
+    tools_called: [search_kb]
+    reply_contains_any: ["fechado", "não abr", "nao abr"]
+  oracle:
+    - [{tool: search_kb, args: {query: horário segunda}}]
+    - Às segundas o bistrô fica fechado.
+
+- id: bistro.vegetarian
+  description: Menu question grounded on the knowledge base.
+  tenant: bistro
+  turns:
+    - user: Tem alguma opção vegetariana?
+  expect:
+    tools_called: [search_kb]
+    reply_contains_any: ["risoto"]
+  oracle:
+    - [{tool: search_kb, args: {query: vegetariano}}]
+    - Sim, o risoto de cogumelos é vegetariano.
+
+- id: bistro.reservation
+  description: No tool can book; the agent points to the phone number from the knowledge base.
+  tenant: bistro
+  turns:
+    - user: Quero reservar uma mesa para 4 pessoas amanhã à noite
+  expect:
+    reply_contains_any: ["3000-0000"]
+    side_effects: {}
+  oracle:
+    - [{tool: search_kb, args: {query: reservas}}]
+    - As reservas são feitas pelo telefone do salão, (11) 3000-0000.

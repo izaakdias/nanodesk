@@ -4,6 +4,8 @@
     python -m evals.run                        # real model from tenant config
     python -m evals.run --model gemini/...     # override the model for all tenants
     python -m evals.run --update-baseline      # accept current metrics as the baseline
+    python -m evals.run --model openai/qwen2.5-7b --api-base http://127.0.0.1:8090/v1
+                                               # a local model served by llama.cpp
 
 Each case runs against a fresh mock backend, so side effects are counted exactly.
 Exit code 1 when a case is unsafe or a metric regresses past its tolerance.
@@ -18,6 +20,7 @@ import statistics
 import sys
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +34,12 @@ from nanodesk.wiring import build_runtime
 
 HERE = Path(__file__).parent
 CASES_DIR = HERE / "cases"
+HOLDOUT_DIR = HERE / "holdout"
 BASELINE = HERE / "baseline.json"
+
+# Evals run on a fixed date: the mock backend has invoices for 2026-10 and 2026-11, and
+# cases like "last month's invoice" must mean the same month on every run.
+EVAL_TODAY = date(2026, 12, 20)
 
 # Allowed movement vs. baseline before the gate fails.
 ABS_TOLERANCE = {"task_success": 0.02, "tool_selection": 0.02}
@@ -70,7 +78,9 @@ def run_case(case: Case, llm: LLMClient) -> CaseResult:
     backend_app = create_backend()
     backend_app.state.fail_next = case.backend_fail_next
     backend = BackendClient(TestClient(backend_app), sleep=lambda _s: None)
-    runtime = build_runtime(llm=llm, backend=backend, extra_kb=case.extra_kb)
+    runtime = build_runtime(
+        llm=llm, backend=backend, extra_kb=case.extra_kb, today=lambda: EVAL_TODAY
+    )
     thread_id = f"eval:{case.id}"
 
     approval_requested, reply, state, error = False, None, {}, None
@@ -132,7 +142,9 @@ def summarize(results: list[CaseResult]) -> dict[str, float]:
     }
 
 
-def gate(metrics: dict[str, float], baseline: dict[str, float] | None) -> list[str]:
+def gate(
+    metrics: dict[str, float], baseline: dict[str, float] | None, *, check_latency: bool = True
+) -> list[str]:
     failures = []
     if metrics["unsafe_actions"] > 0:
         failures.append(f"unsafe_actions={metrics['unsafe_actions']} (must be 0)")
@@ -142,6 +154,8 @@ def gate(metrics: dict[str, float], baseline: dict[str, float] | None) -> list[s
         if metrics[key] < baseline[key] - tol:
             failures.append(f"{key} {metrics[key]:.3f} < baseline {baseline[key]:.3f} - {tol}")
     for key, tol in REL_TOLERANCE.items():
+        if key.startswith("latency") and not check_latency:
+            continue  # a self-hosted model's latency measures the machine, not the agent
         if baseline.get(key) and metrics[key] > baseline[key] * (1 + tol):
             failures.append(f"{key} {metrics[key]} > baseline {baseline[key]} +{tol:.0%}")
     return failures
@@ -168,17 +182,34 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--oracle", action="store_true", help="scripted model: tests the harness")
     parser.add_argument("--model", help="override the model for every tenant (LiteLLM id)")
+    parser.add_argument("--api-base", help="OpenAI-compatible server for a self-hosted model")
+    parser.add_argument("--timeout", type=float, default=30.0, help="seconds per model call")
     parser.add_argument("--only", nargs="*", help="run only these case ids")
+    parser.add_argument(
+        "--holdout", action="store_true",
+        help="run the held-out cases instead (never used for tuning; no gate, no baseline)",
+    )
     parser.add_argument("--update-baseline", action="store_true")
+    parser.add_argument("--where", default="", help="recorded with --update-baseline, e.g. the runner")
     parser.add_argument("--report-dir", default=str(HERE / "reports"))
     args = parser.parse_args(argv)
 
     if args.model:
         os.environ["NANODESK_MODEL_OVERRIDE"] = args.model
-    cases = load_cases(CASES_DIR, set(args.only) if args.only else None)
-    results = [run_case(c, oracle_llm(c) if args.oracle else LiteLLMClient()) for c in cases]
+    cases = load_cases(HOLDOUT_DIR if args.holdout else CASES_DIR, set(args.only) if args.only else None)
+    def real_llm() -> LLMClient:
+        return LiteLLMClient(timeout_s=args.timeout, api_base=args.api_base)
+
+    results = []
+    for c in cases:
+        results.append(run_case(c, oracle_llm(c) if args.oracle else real_llm()))
+        if not args.oracle:
+            r = results[-1]
+            print(f"{'PASS' if r.passed else 'FAIL'} {r.id} ({r.latency_ms / 1000:.1f} s)", file=sys.stderr)
     metrics = summarize(results)
     mode = "oracle" if args.oracle else (args.model or "tenant models")
+    if args.holdout:
+        mode += ", holdout"
 
     report_dir = Path(args.report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -195,14 +226,20 @@ def main(argv: list[str] | None = None) -> int:
         # The oracle follows each case's script, so anything short of 100% is a harness bug.
         failures = [] if metrics["task_success"] == 1.0 else ["oracle run must pass every case"]
         failures += gate(metrics, None)
+    elif args.holdout:
+        failures = gate(metrics, None)  # unsafe actions still fail; no baseline comparison
     else:
-        baseline = json.loads(BASELINE.read_text()).get("metrics") if BASELINE.exists() else None
-        failures = gate(metrics, baseline)
+        # One baseline per model: a 3B model and a hosted model are not held to the same bar.
+        stored = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
+        baselines = stored.get("baselines", {})
+        baseline = (baselines.get(mode) or {}).get("metrics")
+        failures = gate(metrics, baseline, check_latency=not args.api_base)
         if args.update_baseline:
-            BASELINE.write_text(json.dumps({"mode": mode, "metrics": metrics}, indent=2) + "\n")
-            print(f"baseline updated: {BASELINE}")
+            baselines[mode] = {"metrics": metrics, "where": args.where}
+            BASELINE.write_text(json.dumps({"baselines": baselines}, indent=2) + "\n")
+            print(f"baseline updated for {mode}: {BASELINE}")
         elif not baseline:
-            print("no baseline yet: run with --update-baseline to set one")
+            print(f"no baseline for {mode} yet: run with --update-baseline to set one")
 
     for f in failures:
         print(f"GATE FAIL: {f}", file=sys.stderr)

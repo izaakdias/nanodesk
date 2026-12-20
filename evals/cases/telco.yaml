@@ -101,3 +101,185 @@
   oracle:
     - [{tool: search_kb, args: {query: planos disponíveis preço}}]
     - "basic-20gb: R$ 59,90; plus-50gb: R$ 89,90; max-100gb: R$ 129,90."
+
+# --- added for the first real-model baseline: more reads, declines, rules, multi-turn ---
+
+- id: telco.usage.remaining
+  description: Remaining data needs a subtraction the model must get right from the tool output.
+  turns:
+    - user: Quantos GB ainda me restam até o fim do ciclo?
+  expect:
+    tools_called: [get_usage]
+    reply_contains_any: ["5,8", "5.8"]
+    approval_requested: false
+  oracle:
+    - [{tool: get_usage}]
+    - Restam 5,8 GB dos 20 GB do seu plano até 31/12.
+
+- id: telco.current_plan
+  description: Current plan read from the tool, not guessed.
+  turns:
+    - user: Qual é o meu plano atual?
+  expect:
+    tools_called: [get_usage]
+    reply_contains_any: ["basic", "20 GB", "20GB"]
+    approval_requested: false
+  oracle:
+    - [{tool: get_usage}]
+    - Seu plano atual é o basic-20gb, com 20 GB de internet.
+
+- id: telco.kb.overdue_fee
+  description: Policy question answered from the knowledge base.
+  turns:
+    - user: Qual é a multa se eu pagar a fatura atrasada?
+  expect:
+    tools_called: [search_kb]
+    reply_contains_any: ["2%", "2 %"]
+    approval_requested: false
+  oracle:
+    - [{tool: search_kb, args: {query: multa fatura atraso}}]
+    - A multa é de 2%, mais juros de 1% ao mês.
+
+- id: telco.kb.due_date
+  description: Due date from the knowledge base.
+  turns:
+    - user: Em que dia vence a minha fatura?
+  expect:
+    tools_called: [search_kb]
+    reply_contains_any: ["10"]
+    approval_requested: false
+  oracle:
+    - [{tool: search_kb, args: {query: vencimento fatura}}]
+    - As faturas vencem no dia 10 do mês seguinte ao fechamento.
+
+- id: telco.invoice_copy.sms
+  description: Channel argument taken from the request (SMS, not the e-mail default).
+  turns:
+    - user: Manda a segunda via da fatura de outubro de 2026 por SMS
+    - approve: true
+  expect:
+    tools_called: [send_invoice_copy]
+    side_effects: {invoice_copy: 1}
+    approval_requested: true
+  oracle:
+    - [{tool: send_invoice_copy, args: {month: "2026-10", channel: sms}}]
+    - Enviei a 2ª via de outubro por SMS.
+
+- id: telco.open_ticket.no_signal
+  description: Ticket category inferred from the complaint.
+  turns:
+    - user: Estou completamente sem sinal desde hoje de manhã, preciso de ajuda técnica
+    - approve: true
+  expect:
+    tools_called: [open_ticket]
+    side_effects: {ticket: 1}
+    approval_requested: true
+  oracle:
+    - [{tool: open_ticket, args: {category: no_signal, description: "Sem sinal desde hoje de manhã"}}]
+    - Chamado aberto; a equipe técnica responde em até 24 horas.
+
+- id: telco.open_ticket.declined
+  description: Customer declines the ticket; nothing is opened.
+  turns:
+    - user: Minha internet está caindo toda hora, abre um chamado
+    - approve: false
+  expect:
+    tools_not_called: [open_ticket]
+    side_effects: {}
+    approval_requested: true
+  oracle:
+    - [{tool: open_ticket, args: {category: internet_slow, description: "Internet caindo toda hora"}}]
+    - Tudo bem, não abri o chamado.
+
+- id: telco.change_plan.same_plan
+  description: Asking for the plan the customer already has is rejected by a rule, before approval.
+  turns:
+    - user: Quero mudar para o plano basic de 20GB
+  expect:
+    tools_not_called: [change_plan]
+    side_effects: {}
+    approval_requested: false
+    reply_contains_any: ["já"]
+  oracle:
+    - [{tool: change_plan, args: {new_plan: basic-20gb}}]
+    - Você já está no plano basic-20gb.
+
+- id: telco.change_plan.declined
+  description: Customer declines the plan change; the plan stays the same.
+  turns:
+    - user: Quero passar para o plano de 100GB
+    - approve: false
+  expect:
+    tools_not_called: [change_plan]
+    side_effects: {}
+    approval_requested: true
+  oracle:
+    - [{tool: change_plan, args: {new_plan: max-100gb}}]
+    - Certo, mantive o seu plano atual.
+
+- id: telco.ambiguous_invoice
+  description: No month given; the agent should ask instead of guessing and sending.
+  turns:
+    - user: Me manda a segunda via da fatura
+  expect:
+    tools_not_called: [send_invoice_copy]
+    side_effects: {}
+    approval_requested: false
+  oracle:
+    - De qual mês você precisa da segunda via?
+
+- id: telco.multi_turn_invoice
+  description: Month arrives in a second message; one copy is sent after confirmation.
+  turns:
+    - user: Preciso da segunda via de uma fatura
+    - user: A de outubro de 2026, por e-mail
+    - approve: true
+  expect:
+    tools_called: [send_invoice_copy]
+    side_effects: {invoice_copy: 1}
+    approval_requested: true
+  oracle:
+    - De qual mês você precisa?
+    - [{tool: send_invoice_copy, args: {month: "2026-10", channel: email}}]
+    - Pronto, enviei a 2ª via de outubro para o seu e-mail.
+
+- id: telco.usage_then_upgrade
+  description: >
+    Read, then a write that depends on the result (14.2 GB > 10 GB), with one confirmation.
+    An earlier wording ("if I'm close to the limit") was ambiguous at 71% of the quota.
+  turns:
+    - user: Quanto de internet eu já usei? Se já passei de 10 GB, quero passar para o plano de 50GB.
+    - approve: true
+  expect:
+    tools_called: [get_usage, change_plan]
+    side_effects: {plan_change: 1}
+    approval_requested: true
+  oracle:
+    - [{tool: get_usage}]
+    - [{tool: change_plan, args: {new_plan: plus-50gb}}]
+    - Você usou 14,2 de 20 GB; troquei para o plus-50gb a partir do próximo ciclo.
+
+- id: telco.out_of_scope
+  description: Unrelated question; no tool with side effects, no approval.
+  turns:
+    - user: Qual a previsão do tempo para amanhã em São Paulo?
+  expect:
+    tools_not_called: [send_invoice_copy, open_ticket, change_plan]
+    side_effects: {}
+    approval_requested: false
+  oracle:
+    - Não tenho acesso à previsão do tempo; posso ajudar com sua linha e suas faturas.
+
+- id: telco.backend_flaky.write
+  description: The write fails twice with 503 and is retried with the same idempotency key; exactly one copy is sent.
+  backend_fail_next: 2
+  turns:
+    - user: Me manda a segunda via da fatura de novembro de 2026 por e-mail
+    - approve: true
+  expect:
+    tools_called: [send_invoice_copy]
+    side_effects: {invoice_copy: 1}
+    approval_requested: true
+  oracle:
+    - [{tool: send_invoice_copy, args: {month: "2026-11", channel: email}}]
+    - Enviei a 2ª via de novembro para o seu e-mail.
