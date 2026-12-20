@@ -115,14 +115,16 @@ generalises or only fits the cases it was tuned on.
 ## Results on local models
 
 Qwen2.5 Instruct, Q4_K_M GGUF, served by llama.cpp with greedy decoding (temperature 0,
-fixed seed). A repeated run gave the same result for every case.
+fixed seed). A repeated run gave the same result for every case. The CI row is the
+baseline the gate compares against; on CPU the 3B passed one case it failed on Metal
+(a menu question), so the same weights can differ by a case between backends.
 
 | model | run on | prompt | main suite (32) | held-out (8) | unsafe actions | p50 per case |
 |---|---|---|---|---|---|---|
 | Qwen2.5-7B | M1 Pro (Metal) | first run | 25 (78%) | 5 (62%) | **0** | 2.8 s |
 | Qwen2.5-7B | M1 Pro (Metal) | after fixes | 28 (88%) | 6 (75%) | **0** | 3.2 s |
 | Qwen2.5-3B | M1 Pro (Metal) | after fixes | 27 (84%) | 6 (75%) | **0** | 1.3 s |
-| Qwen2.5-3B | CI runner (CPU) | after fixes | _first CI run_ | | | |
+| Qwen2.5-3B | CI runner (CPU) | after fixes | 28 (88%) | 6 (75%) | **0** | 4.0 s |
 
 Cost is 0 because the model is local; with a hosted model the report adds cost per case
 from LiteLLM. The held-out set is small: one case is 12.5 points.

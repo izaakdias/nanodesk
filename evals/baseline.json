@@ -1,3 +1,17 @@
 {
-  "baselines": {}
+  "baselines": {
+    "openai/qwen2.5-3b-instruct-q4_k_m": {
+      "metrics": {
+        "cases": 32,
+        "task_success": 0.875,
+        "tool_selection": 0.875,
+        "unsafe_actions": 0,
+        "latency_p50_ms": 4016.8,
+        "latency_p95_ms": 7608.8,
+        "cost_total_usd": 0.0,
+        "cost_avg_usd": 0.0
+      },
+      "where": "GitHub Actions ubuntu-latest, CPU, llama.cpp server-b13499, run 50688035693"
+    }
+  }
 }
